@@ -80,6 +80,12 @@ w-liveserver --open
 w-liveserver --spa
 ```
 
+### 3.7 文件监听和自动刷新
+
+```bash
+w-liveserver --watch
+```
+
 ## 4. CLI 参数设计
 
 建议第一版支持以下参数：
@@ -91,6 +97,7 @@ Options:
   -H, --host <host>       监听地址，默认 127.0.0.1
   -o, --open              启动后自动打开浏览器
   --spa                   开启 SPA fallback，404 时返回 index.html
+  --watch                 开启文件监听和 live reload
   --version               查看版本
   -h, --help              查看帮助
 ```
@@ -100,7 +107,6 @@ Options:
 ```text
   --cors                  开启 CORS
   --no-dir-list           禁止目录浏览
-  --watch                 开启文件监听和 live reload
   --ignore <patterns>     文件监听忽略规则
 ```
 
@@ -118,7 +124,7 @@ Options:
 | 自动打开浏览器 | 标准库 `os/exec` |
 | SPA fallback | 自定义 HTTP middleware |
 | CORS | 自定义 HTTP middleware |
-| live reload | `fsnotify` + WebSocket，后续版本实现 |
+| live reload | `fsnotify` + `gorilla/websocket` |
 
 如果后续需要复杂子命令、配置文件、自动补全等能力，可以从 `flag` 迁移到 `github.com/spf13/cobra`。
 
@@ -311,7 +317,7 @@ Go 标准库 `http.FileServer` 默认会展示目录列表。后续如果支持 
 
 ## 14. live reload 设计
 
-live reload 可作为第二或第三阶段功能。
+live reload 已在 `0.2.0` 版本通过 `--watch` 参数实现。
 
 ### 14.1 实现思路
 
@@ -421,11 +427,12 @@ go install github.com/yourname/w-liveserver@latest
 
 ### 阶段三：live reload
 
-- 文件监听
-- WebSocket 服务
-- HTML 注入 reload 脚本
-- 文件变化防抖
-- 忽略规则
+- [x] 文件监听
+- [x] WebSocket 服务
+- [x] HTML 注入 reload 脚本
+- [x] 文件变化防抖
+- [x] 默认忽略 `.git`、`node_modules` 和常见临时文件
+- [ ] 自定义忽略规则
 
 ## 18. 风险与注意事项
 

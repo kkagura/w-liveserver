@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,15 +11,18 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 )
 
 const (
 	appName         = "w-liveserver"
-	version         = "0.1.0"
+	version         = "0.2.0"
 	defaultHost     = "127.0.0.1"
 	defaultPort     = 3000
 	maxPortAttempts = 100
@@ -30,6 +34,7 @@ type options struct {
 	port    int
 	open    bool
 	spa     bool
+	watch   bool
 	version bool
 }
 
@@ -53,12 +58,23 @@ func main() {
 	}
 
 	handler := newStaticHandler(root, opts.spa)
+	var reloader *liveReloader
+	if opts.watch {
+		reloader, err = newLiveReloader(root)
+		if err != nil {
+			listener.Close()
+			log.Fatalf("Error: start live reload: %v", err)
+		}
+		defer reloader.Close()
+		handler = reloader.handler(handler)
+	}
+
 	server := &http.Server{
 		Handler: handler,
 	}
 
 	localURL := buildBrowserURL(opts.host, port)
-	printStartupInfo(root, opts.host, port, localURL, opts.spa)
+	printStartupInfo(root, opts.host, port, localURL, opts.spa, opts.watch)
 
 	if opts.open {
 		if err := openBrowser(localURL); err != nil {
@@ -66,8 +82,26 @@ func main() {
 		}
 	}
 
-	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("Error: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- server.Serve(listener)
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Error: %v", err)
+		}
+	case <-ctx.Done():
+		fmt.Println("\nShutting down...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("Shutdown failed: %v", err)
+		}
 	}
 }
 
@@ -83,6 +117,7 @@ func parseOptions() options {
 	flag.BoolVar(&opts.open, "open", false, "open browser after server starts")
 	flag.BoolVar(&opts.open, "o", false, "open browser after server starts")
 	flag.BoolVar(&opts.spa, "spa", false, "enable SPA fallback to index.html")
+	flag.BoolVar(&opts.watch, "watch", false, "watch files and reload the browser")
 	flag.BoolVar(&opts.version, "version", false, "print version")
 
 	flag.Usage = func() {
@@ -219,12 +254,13 @@ func buildBrowserURL(host string, port int) string {
 	return fmt.Sprintf("http://%s:%d", browserHost, port)
 }
 
-func printStartupInfo(root string, host string, port int, localURL string, spa bool) {
+func printStartupInfo(root string, host string, port int, localURL string, spa bool, watch bool) {
 	fmt.Printf("%s %s\n\n", appName, version)
 	fmt.Printf("Root: %s\n", root)
 	fmt.Printf("Listen: %s\n", net.JoinHostPort(host, fmt.Sprintf("%d", port)))
 	fmt.Printf("Local: %s\n", localURL)
-	fmt.Printf("SPA fallback: %s\n\n", enabledText(spa))
+	fmt.Printf("SPA fallback: %s\n", enabledText(spa))
+	fmt.Printf("Live reload: %s\n\n", enabledText(watch))
 	fmt.Println("Press Ctrl+C to stop.")
 }
 
